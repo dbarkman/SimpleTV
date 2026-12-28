@@ -170,6 +170,7 @@ object Updater {
     // Android lets an app update itself without asking; if it asks anyway, UpdateResult shows
     // its prompt. The install ends this process, and Android brings the home screen back.
     private fun install(context: Context, apk: File) {
+        TeenMode.openForUpdate(context)
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)

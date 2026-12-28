@@ -83,6 +83,7 @@ fun PackageManager.tvLaunchIntent(packageName: String): Intent? =
     getLeanbackLaunchIntentForPackage(packageName) ?: getLaunchIntentForPackage(packageName)
 
 fun Context.openSystemSettings() {
+    if (TeenMode.needsParent(this)) return askParent(ParentAsk.TvSettings)
     startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
@@ -90,6 +91,7 @@ const val TailscalePackage = "com.tailscale.ipn"
 
 // Holding OK on Settings opens Tailscale, when it's installed.
 fun Context.openTailscale() {
+    if (TeenMode.needsParent(this)) return askParent(ParentAsk.TvSettings)
     val intent = packageManager.tvLaunchIntent(TailscalePackage) ?: return
     startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
@@ -98,6 +100,7 @@ const val PlayStorePackage = "com.android.vending"
 
 // The Play Store, for installing apps; SimpleTV's tiles only cover the curated apps.
 fun Context.openAppStore() {
+    if (TeenMode.needsParent(this)) return askParent(ParentAsk.AppStore)
     val intent = packageManager.tvLaunchIntent(PlayStorePackage) ?: return
     startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }

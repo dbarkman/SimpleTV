@@ -64,6 +64,7 @@ fun Context.cameWithTv(app: StreamingApp): Boolean = runCatching {
 // Hands over to Android's own uninstall confirmation, or the app's settings page for an app
 // that came with the TV. The home screen re-checks its apps when it comes back.
 fun Context.removeApp(app: StreamingApp) {
+    if (TeenMode.needsParent(this)) return askParent(ParentAsk.Changes)
     val intent = if (cameWithTv(app)) {
         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${app.packageName}"))
     } else {

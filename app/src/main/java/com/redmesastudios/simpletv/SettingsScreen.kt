@@ -46,7 +46,7 @@ import com.redmesastudios.simpletv.ui.theme.SimpleTVType
 // phone (SettingsServer.kt), which runs only while this shows, and a way on to the TV's own
 // settings, and the holiday preview: the home screen dressed for each holiday in turn.
 @Composable
-fun SettingsScreen(onClose: () -> Unit, onPreview: () -> Unit) {
+fun SettingsScreen(onClose: () -> Unit, onPreview: () -> Unit, onTeen: () -> Unit) {
     val context = LocalContext.current
     val pin = remember { newUploadPin() }
     var address by remember { mutableStateOf<String?>(null) }
@@ -91,6 +91,7 @@ fun SettingsScreen(onClose: () -> Unit, onPreview: () -> Unit) {
                         ScenePreview.state.value = PreviewState(previewEntries(today, house.packs, house.familyDays.map { it.day }))
                         onPreview()
                     }
+                    if (remember { TeenMode.available(context) }) SettingsButton("Teenager Mode", Modifier, onTeen)
                 }
                 BasicText("Back to leave", style = SimpleTVType.hint.copy(color = InkSoft))
             }

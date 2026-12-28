@@ -24,6 +24,7 @@ import kotlinx.coroutines.launch
 const val OpenSearch = "com.redmesastudios.simpletv.OPEN_SEARCH"
 const val OpenContinueWatching = "com.redmesastudios.simpletv.OPEN_CONTINUE_WATCHING"
 const val OpenScreensaver = "com.redmesastudios.simpletv.OPEN_SCREENSAVER"
+const val LockingExtra = "locking"
 
 private sealed interface Screen {
     data object Home : Screen
@@ -32,6 +33,8 @@ private sealed interface Screen {
     data object ContinueWatching : Screen
     data object Screensaver : Screen
     data object Settings : Screen
+    data class Parent(val ask: ParentAsk) : Screen
+    data class Locked(val lock: TeenStatus.Locked) : Screen
     data class Info(val channel: Channel) : Screen
     data class Folder(val app: StreamingApp) : Screen
 }
@@ -39,10 +42,11 @@ private sealed interface Screen {
 // A screen asked for from outside, numbered so asking for the same one twice still counts.
 private data class ScreenRequest(val screen: Screen, val number: Int)
 
-private fun requestedScreen(action: String?): Screen? = when (action) {
+private fun requestedScreen(intent: Intent?): Screen? = when (intent?.action) {
     OpenSearch -> Screen.Search
     OpenContinueWatching -> Screen.ContinueWatching
     OpenScreensaver -> Screen.Screensaver
+    OpenParent -> Screen.Parent(parentAskFrom(intent))
     else -> null
 }
 
@@ -63,7 +67,7 @@ class MainActivity : ComponentActivity() {
         Sync.start(applicationContext)
         // A newer SimpleTV installs itself while the home screen is up (Updater.kt).
         lifecycleScope.launch { repeatOnLifecycle(Lifecycle.State.RESUMED) { Updater.run(applicationContext) } }
-        requestedScreen(intent?.action)?.let(::request)
+        requestedScreen(intent)?.let(::request)
         previewScene(intent)
         setContent {
             var screen by remember { mutableStateOf<Screen>(Screen.Home) }
@@ -81,8 +85,13 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(requested) { requested?.let { screen = it.screen } }
             LaunchedEffect(screen) { Updater.homeShowing.value = screen == Screen.Home }
 
+            // While Teenager Mode has the TV locked, only a parent's PIN gets past its screen.
+            val teen by rememberTeenStatus()
+            val lock = teen as? TeenStatus.Locked
+            LaunchedEffect(lock != null) { if (lock != null && screen !is Screen.Parent) screen = Screen.Home }
+
             AnimatedContent(
-                targetState = screen,
+                targetState = if (lock != null && screen !is Screen.Parent) Screen.Locked(lock) else screen,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
                 label = "screen",
             ) { shown ->
@@ -112,7 +121,9 @@ class MainActivity : ComponentActivity() {
                     Screen.Movies -> MoviesScreen(onClose = { screen = Screen.Home })
                     Screen.ContinueWatching -> ContinueWatchingScreen(onClose = { screen = Screen.Home })
                     Screen.Screensaver -> ScreensaverScreen(onClose = { screen = Screen.Home })
-                    Screen.Settings -> SettingsScreen(onClose = { screen = Screen.Home }, onPreview = { screen = Screen.Home })
+                    Screen.Settings -> SettingsScreen(onClose = { screen = Screen.Home }, onPreview = { screen = Screen.Home }, onTeen = { screen = Screen.Parent(ParentAsk.Menu) })
+                    is Screen.Parent -> ParentScreen(shown.ask, onClose = { screen = Screen.Home })
+                    is Screen.Locked -> LockScreen(shown.lock, onAsk = { screen = Screen.Parent(ParentAsk.MoreTime) })
                     is Screen.Info -> ChannelScreen(shown.channel, onClose = { screen = Screen.Home })
                     is Screen.Folder -> FolderScreen(shown.app, onClose = { screen = Screen.Home })
                 }
@@ -134,10 +145,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        val requested = requestedScreen(intent.action)
+        val requested = requestedScreen(intent)
         previewScene(intent)
         when {
             requested != null -> request(requested)
+            // The lock brings SimpleTV forward itself, which isn't a press of Home: a parent may
+            // be partway through the PIN.
+            intent.getBooleanExtra(LockingExtra, false) -> Unit
             intent.hasCategory(Intent.CATEGORY_HOME) -> homePresses.intValue++
         }
     }

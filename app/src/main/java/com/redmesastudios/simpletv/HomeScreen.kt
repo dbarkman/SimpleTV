@@ -135,7 +135,9 @@ fun HomeScreen(
     // Re-check on every return to the home screen, so installs and removals show up,
     // most-watched first.
     LifecycleResumeEffect(Unit) {
-        installed = context.homeOrder(homeApps(context.installedTvApps()))
+        // Teenager Mode's blocked apps get no tile.
+        val blocked = TeenStore.read(context).let { if (it.on) it.blocked else emptySet() }
+        installed = context.homeOrder(homeApps(context.installedTvApps() - blocked))
         onPauseOrDispose { }
     }
 

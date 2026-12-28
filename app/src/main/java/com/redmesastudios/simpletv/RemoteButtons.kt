@@ -10,6 +10,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -25,6 +26,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalDateTime
 
@@ -81,11 +84,83 @@ class RemoteButtons : AccessibilityService() {
                 delay(15 * 60_000L)
             }
         }
+        scope.launch { watchTeenMode() }
+    }
+
+    // Teenager Mode's clock. This service outlives whatever app is playing, so it's the one
+    // that shuts the TV at bedtime and brings SimpleTV's lock screen to the front.
+    private suspend fun watchTeenMode() {
+        var wasLocked = false
+        while (true) {
+            if (TeenMode.available(this)) {
+                val status = runCatching { withContext(Dispatchers.IO) { TeenMode.apply(this@RemoteButtons) } }
+                    .onFailure { Log.w("SimpleTV.Teen", "Couldn't apply Teenager Mode", it) }
+                    .getOrNull()
+                if (status != null) {
+                    val locked = status is TeenStatus.Locked
+                    // SimpleTV shows its own lock screen; going home there would close a PIN being typed.
+                    if (locked && !wasLocked && foregroundPackage != packageName) goHome(locking = true)
+                    wasLocked = locked
+                    if (status is TeenStatus.ClosingSoon) warnClosing(status.at)
+                }
+            }
+            delay(TeenCheckMillis)
+        }
+    }
+
+    // A note over the show ten minutes before the TV locks, and again at the last minute.
+    private var warned: Pair<LocalDateTime, Boolean>? = null
+
+    private fun warnClosing(at: LocalDateTime) {
+        val left = Duration.between(LocalDateTime.now(), at)
+        val last = left <= Duration.ofSeconds(65)
+        // A daily limit's end moves by seconds as it counts down, so nearby times are the same one.
+        val same = warned?.let { Duration.between(it.first, at).abs() < Duration.ofMinutes(5) } == true
+        if (same && warned?.second == last) return
+        if (same && !last) return
+        warned = at to last
+        val minutes = ((left.seconds + 59) / 60).coerceAtLeast(1)
+        showNotice(if (minutes == 1L) "The TV turns off in 1 minute" else "The TV turns off in $minutes minutes")
+    }
+
+    private fun showNotice(text: String) {
+        val view = promptView(text, "Finish up what you're watching")
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (32 * resources.displayMetrics.density).toInt()
+        }
+        val windows = getSystemService(WindowManager::class.java)
+        windows.addView(view, params)
+        view.alpha = 0f
+        view.translationY = -30f
+        view.animate().alpha(1f).translationY(0f).setDuration(250).start()
+        main.postDelayed({
+            view.animate().alpha(0f).translationY(-30f).setDuration(250).withEndAction { runCatching { windows.removeView(view) } }.start()
+        }, NoticeSeconds * 1_000L)
+    }
+
+    private fun goHome(locking: Boolean = false) {
+        startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).setClass(this, MainActivity::class.java).putExtra(LockingExtra, locking).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
+        // In Teenager Mode the Play Store and Android's settings go back to the PIN; Android's
+        // own "blocked by your admin" note just goes home.
+        if (pkg in ParentPackages && TeenMode.needsParent(this)) {
+            return when {
+                event.className?.contains("ActionDisabled") == true -> goHome()
+                pkg == PlayStorePackage -> askParent(ParentAsk.AppStore)
+                else -> askParent(ParentAsk.TvSettings)
+            }
+        }
         // The prompt's own window reports as SimpleTV too; only SimpleTV's screen counts.
         val counts = if (pkg == packageName) event.className == MainActivity::class.java.name else packageManager.tvLaunchIntent(pkg) != null
         if (!counts || pkg == foregroundPackage) return
@@ -207,7 +282,7 @@ class RemoteButtons : AccessibilityService() {
     // "Switch to <label>?" for a button whose job would take over the screen.
     private fun showPrompt(label: String, action: ButtonAction, go: () -> Unit) {
         dismissPrompt()
-        val view = promptView(label)
+        val view = promptView("Switch to $label?", "Press OK to switch  ·  Back to keep watching")
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -311,7 +386,7 @@ class RemoteButtons : AccessibilityService() {
         }.start()
     }
 
-    private fun promptView(label: String): View {
+    private fun promptView(title: String, hint: String): View {
         fun dp(value: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics)
         val font = ResourcesCompat.getFont(this, R.font.manrope)
         fun text(value: String, sizeSp: Float, weight: Int, color: Int) = TextView(this).apply {
@@ -331,8 +406,8 @@ class RemoteButtons : AccessibilityService() {
                 setStroke(dp(1f).toInt(), PromptEdge)
             }
             elevation = dp(12f)
-            addView(text("Switch to $label?", 22f, 800, PromptInk))
-            addView(text("Press OK to switch  ·  Back to keep watching", 13f, 500, PromptInkSoft).apply {
+            addView(text(title, 22f, 800, PromptInk))
+            addView(text(hint, 13f, 500, PromptInkSoft).apply {
                 setPadding(0, dp(8f).toInt(), 0, 0)
             })
         }
@@ -353,6 +428,8 @@ class RemoteButtons : AccessibilityService() {
     private companion object {
         const val PromptSeconds = 6
         const val PanelSeconds = 10
+        const val TeenCheckMillis = 5_000L
+        const val NoticeSeconds = 12
         val ConfirmKeys = setOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER)
         // The fall palette (ui/theme/Color.kt), as plain colors for a View.
         const val PromptFill = 0xFFF4ECE1.toInt()
