@@ -248,7 +248,8 @@ class RemoteButtons : AccessibilityService() {
                 else -> showPrompt("Photos", action) { openSimpleTV(OpenScreensaver) }
             }
             ButtonAction.ContinueWatching -> openSimpleTV(OpenContinueWatching)
-            ButtonAction.Settings -> openSystemSettings()
+            // In Teenager Mode this is the parent's way in: the PIN, then its menu.
+            ButtonAction.Settings -> if (TeenMode.needsParent(this)) askParent(ParentAsk.Menu) else openSystemSettings()
             // Goes to whichever app is playing, through its media session.
             is ButtonAction.Media -> {
                 val audio = getSystemService(AudioManager::class.java)

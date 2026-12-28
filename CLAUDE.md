@@ -44,7 +44,7 @@ OTA update may re-enable them. Back on the home screen does nothing, and the
 Settings button opens SimpleTV's Settings screen (the phone settings page's QR
 code, a TV settings button for Android's, and Preview holidays); holding OK on it for 1.5 s opens
 Tailscale, which has no tile so nobody removes it by mistake. The remote's own
-settings button still opens Android settings.
+settings button opens Android settings.
 
 On a stick with Tailscale, `setup-stick.sh` sets it as the always-on VPN (lockdown
 off) and adds it to the device-idle allowlist; without both, a reboot leaves the
@@ -73,6 +73,10 @@ turns it on. The device owner role survives updates; only a factory reset takes 
 
 Everything about it stays on that stick: its settings (`files/teen.json`) aren't synced,
 and it keeps its own Continue Watching. Photos and the games' records are still shared.
+
+While it's on, the home screen shows no Get Apps or Settings button and holding OK on an app
+opens it like a press. The remote's Settings button is the parent's way in: the PIN, then Teenager
+Mode's menu, which can bring the buttons back for 15 minutes.
 
 While it's on, adb can't install either. Open installs first:
 
@@ -127,7 +131,7 @@ adb shell settings put secure accessibility_enabled 1
 | Free TV | FEATURED_APP_1 | family photo screensaver (asks first over another app) |
 | ★ Star | MACRO_1 | SimpleTV search |
 | 👤 Person | PROFILE_SWITCH | SimpleTV Continue Watching |
-| ⚙ Settings | NOTIFICATION | Android settings |
+| ⚙ Settings | NOTIFICATION | Android settings (Teenager Mode's PIN and menu while it's on) |
 | Channel ▲ / ▼ | CHANNEL_UP / DOWN | play / pause the playing app |
 | TV | GUIDE (or TV) | info panel over the playing app |
 

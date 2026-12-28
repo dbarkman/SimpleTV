@@ -70,7 +70,7 @@ fun SettingsScreen(onClose: () -> Unit, onPreview: () -> Unit, onTeen: () -> Uni
             verticalAlignment = Alignment.CenterVertically,
         ) {
             address?.let { QrCode(it, Modifier.size(230.dp)) }
-            Column(Modifier.width(440.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.width(490.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BasicText("Settings", style = SimpleTVType.heroTitle.copy(fontSize = 32.sp, lineHeight = 36.sp))
                 when {
                     address != null -> {

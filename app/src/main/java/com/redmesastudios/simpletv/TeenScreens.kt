@@ -103,6 +103,21 @@ fun rememberTeenStatus(): State<TeenStatus> {
     }
 }
 
+// Whether installs, removals and settings are put away right now, so nothing on the home
+// screen offers them. The remote's Settings button and the PIN bring them back for a while.
+@Composable
+fun rememberParentLocked(): State<Boolean> {
+    val context = LocalContext.current.applicationContext
+    // Known from the first frame, so the buttons never flash up and vanish.
+    return produceState(remember { TeenMode.needsParent(context) }) {
+        if (!TeenMode.available(context)) return@produceState
+        while (true) {
+            value = withContext(Dispatchers.IO) { runCatching { TeenMode.needsParent(context) }.getOrDefault(value) }
+            delay(1_000)
+        }
+    }
+}
+
 private val NightTop = Color(0xFF141B33)
 private val NightBottom = Color(0xFF2B3357)
 private val Moon = Color(0xFFF6E9C8)
@@ -223,7 +238,7 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
                         onPin = ::entered,
                     )
                 } else if (ask == ParentAsk.MoreTime) {
-                    Choices("How much longer?", null, listOf(30, 60).map { minutes ->
+                    Choices("How much longer?", null, choices = listOf(30, 60).map { minutes ->
                         "$minutes minutes" to { save(onClose) { it.copy(extraUntil = System.currentTimeMillis() + minutes * 60_000L) } }
                     })
                 } else {
@@ -232,14 +247,15 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
                         Choices(
                             "Teenager Mode is on",
                             address,
-                            listOf(
-                                "Open installs and settings for $ParentMinutes minutes" to { openForParent(onClose) },
+                            note = "Get Apps and Settings are hidden. The remote's settings button and your PIN bring you back here.",
+                            choices = listOf(
+                                "Show Get Apps and Settings for $ParentMinutes minutes" to { openForParent(onClose) },
                                 "Change the PIN" to { step = PinStep.Choose },
                                 "Turn off Teenager Mode" to { save(onClose) { it.copy(on = false, paused = false) } },
                             ),
                         )
                     } else {
-                        Choices("Teenager Mode is off", null, listOf("Turn it on" to { save { it.copy(on = true) } }))
+                        Choices("Teenager Mode is off", null, choices = listOf("Turn it on" to { save { it.copy(on = true) } }))
                     }
                 }
             }
@@ -312,7 +328,7 @@ private fun PinKey(label: String, modifier: Modifier, onClick: () -> Unit) {
 
 // A short list of things to pick, with the phone page's code beside it when there is one.
 @Composable
-private fun Choices(title: String, address: String?, choices: List<Pair<String, () -> Unit>>) {
+private fun Choices(title: String, address: String?, note: String? = null, choices: List<Pair<String, () -> Unit>>) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Row(horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -325,6 +341,7 @@ private fun Choices(title: String, address: String?, choices: List<Pair<String, 
                     style = SimpleTVType.heroBody.copy(fontSize = 15.sp, lineHeight = 22.sp),
                 )
             }
+            note?.let { BasicText(it, style = SimpleTVType.heroBody.copy(fontSize = 15.sp, lineHeight = 22.sp)) }
             choices.forEachIndexed { i, (label, act) -> TeenButton(label, if (i == 0) Modifier.focusRequester(first) else Modifier, onClick = act) }
             BasicText("Back to leave", style = SimpleTVType.hint.copy(color = InkSoft))
         }

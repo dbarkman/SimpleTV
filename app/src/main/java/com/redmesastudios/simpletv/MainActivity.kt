@@ -88,6 +88,9 @@ class MainActivity : ComponentActivity() {
             // While Teenager Mode has the TV locked, only a parent's PIN gets past its screen.
             val teen by rememberTeenStatus()
             val lock = teen as? TeenStatus.Locked
+            // The TV's Settings screen closes when the PIN's time runs out.
+            val parentLocked by rememberParentLocked()
+            LaunchedEffect(parentLocked) { if (parentLocked && screen == Screen.Settings) screen = Screen.Home }
             LaunchedEffect(lock != null) { if (lock != null && screen !is Screen.Parent) screen = Screen.Home }
 
             AnimatedContent(
@@ -99,6 +102,7 @@ class MainActivity : ComponentActivity() {
                     Screen.Home -> HomeScreen(
                         returnFocusTo = returnFocusTo,
                         arrival = presses,
+                        parentLocked = parentLocked,
                         onOpenFolder = {
                             returnFocusTo = it.packageName
                             screen = Screen.Folder(it)

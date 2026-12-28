@@ -3,10 +3,12 @@ package com.redmesastudios.simpletv
 import android.view.KeyEvent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -65,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.lifecycle.Lifecycle
@@ -106,6 +110,8 @@ fun glanceFocus(channel: Channel) = "glance:${channel.name}"
 fun HomeScreen(
     returnFocusTo: String?,
     arrival: Int,
+    // Teenager Mode has installs, removals and settings put away.
+    parentLocked: Boolean,
     onOpenFolder: (StreamingApp) -> Unit,
     onOpenSearch: () -> Unit,
     onOpenMovies: () -> Unit,
@@ -241,6 +247,7 @@ fun HomeScreen(
                     ?: greetingFor(now.hour),
                 searchButton = searchButton,
                 moviesButton = moviesButton,
+                parentLocked = parentLocked,
                 onOpenApps = { context.openAppStore() },
                 onOpenMovies = onOpenMovies,
                 onOpenSearch = onOpenSearch,
@@ -274,10 +281,10 @@ fun HomeScreen(
                     aboveGrid = searchButton,
                     onFocused = { focusedTile = it },
                     onOpen = { if (it.hasFolder) onOpenFolder(it) else context.launchApp(it) },
-                    onHold = {
+                    onHold = if (parentLocked) null else { app ->
                         removeChoice = RemoveChoice.Cancel
                         swallowRelease = true
-                        removing = it
+                        removing = app
                     },
                     onMore = {
                         gridFocus = pages.getOrNull(shown.index + 1)?.firstOrNull()?.packageName
@@ -311,12 +318,17 @@ private fun Header(
     greeting: String,
     searchButton: FocusRequester,
     moviesButton: FocusRequester,
+    parentLocked: Boolean,
     onOpenApps: () -> Unit,
     onOpenMovies: () -> Unit,
     onOpenSearch: () -> Unit,
     onOpenSettings: () -> Unit,
     onHoldSettings: () -> Unit,
 ) {
+    // If a button being put away has the focus, Search takes it, so something stays highlighted.
+    var onParentButton by remember { mutableStateOf(false) }
+    LaunchedEffect(parentLocked) { if (parentLocked && onParentButton) runCatching { searchButton.requestFocus() } }
+    val watched = Modifier.onFocusChanged { onParentButton = it.isFocused }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         // A long greeting (two names, say) shrinks to fit beside the buttons rather than crowd them.
         Column(Modifier.weight(1f).padding(end = 24.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
@@ -326,13 +338,19 @@ private fun Header(
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {
             BasicText(now.format(TimeFormat), style = SimpleTVType.clock)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                HeaderButton("Get Apps", Modifier, onOpenApps)
+                ParentButton(!parentLocked) { HeaderButton("Get Apps", watched, onOpenApps) }
                 HeaderButton("Movies", Modifier.focusRequester(moviesButton), onOpenMovies)
                 HeaderButton("Search", Modifier.focusRequester(searchButton), onOpenSearch)
-                HeaderButton("Settings", Modifier, onOpenSettings, onHold = onHoldSettings)
+                ParentButton(!parentLocked) { HeaderButton("Settings", watched, onOpenSettings, onHold = onHoldSettings) }
             }
         }
     }
+}
+
+// A header button only a parent may use: it slides and fades away while it's locked.
+@Composable
+private fun RowScope.ParentButton(shown: Boolean, button: @Composable () -> Unit) {
+    AnimatedVisibility(shown, enter = fadeIn(tween(250)) + expandHorizontally(tween(250)), exit = fadeOut(tween(250)) + shrinkHorizontally(tween(250))) { button() }
 }
 
 // Quiet by default so they don't compete with the apps; reached by pressing Up.
@@ -389,7 +407,7 @@ private fun AppGrid(
     aboveGrid: FocusRequester,
     onFocused: (String) -> Unit,
     onOpen: (StreamingApp) -> Unit,
-    onHold: (StreamingApp) -> Unit,
+    onHold: ((StreamingApp) -> Unit)?,
     onMore: () -> Unit,
 ) {
     val tiles = page.apps.map { it.packageName } + if (page.hasMore) listOf(MoreTile) else emptyList()
@@ -438,7 +456,7 @@ private fun AppGrid(
                             modifier = modifier,
                             onFocused = { onFocused(app.packageName) },
                             onClick = { onOpen(app) },
-                            onHold = { onHold(app) },
+                            onHold = onHold?.let { hold -> { hold(app) } },
                         )
                     }
                 }
@@ -469,7 +487,7 @@ private fun AppTile(
     modifier: Modifier,
     onFocused: () -> Unit,
     onClick: () -> Unit,
-    onHold: () -> Unit,
+    onHold: (() -> Unit)?,
 ) {
     TileFrame(modifier, fallback, onFocused, onClick, onHold) {
         when (art) {
