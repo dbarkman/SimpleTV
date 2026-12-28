@@ -15,23 +15,23 @@ class TeenModeTest {
 
     @Test
     fun savedAndReadBackTheSame() {
-        val state = TeenState(true, hours = BedtimeHours(1300, 1430), dailyLimit = 120, known = setOf("a", "b"), blocked = setOf("b"), paused = true, extraUntil = 5, parentUntil = 6, wrongPins = 2, pinWaitUntil = 7).withPin("2468")
+        val state = TeenState(true, hours = BedtimeHours(1300, 1430), dailyLimit = 120, known = setOf("a", "b"), blocked = setOf("b"), paused = true, extraUntil = 5, parentUntil = 6, wrongPins = 2, pinWaitUntil = 7).withPin("246810").copy(phones = listOf("x"))
         assertEquals(state, teenStateFrom(state.toJson()))
-        assertFalse("2468" in state.toJson().toString())
+        assertFalse("246810" in state.toJson().toString())
     }
 
     @Test
     fun pinOpensAndGuessingWaits() {
-        var state = on.withPin("2468")
-        assertTrue(state.tryPin("2468", 0).first)
-        repeat(5) { state = state.tryPin("0000", 0).second }
+        var state = on.withPin("246810")
+        assertTrue(state.tryPin("246810", 0).first)
+        repeat(5) { state = state.tryPin("000000", 0).second }
         // Even the right one waits now, then works and clears the count.
-        assertFalse(state.tryPin("2468", 60_000).first)
-        val (opened, after) = state.tryPin("2468", 5 * 60_000)
+        assertFalse(state.tryPin("246810", 60_000).first)
+        val (opened, after) = state.tryPin("246810", 5 * 60_000)
         assertTrue(opened)
         assertEquals(0, after.wrongPins)
         // One more wrong one after the wait starts a new wait.
-        assertFalse(state.tryPin("1111", 5 * 60_000).second.tryPin("2468", 6 * 60_000).first)
+        assertFalse(state.tryPin("111111", 5 * 60_000).second.tryPin("246810", 6 * 60_000).first)
         assertFalse(TeenState().tryPin("", 0).first)
     }
 
@@ -62,5 +62,35 @@ class TeenModeTest {
         assertEquals(setOf("b"), shutPackages(state, TeenStatus.Open, installed))
         assertEquals(setOf("a", "b"), shutPackages(state, locked, installed))
         assertEquals(emptySet<String>(), shutPackages(state.copy(on = false), locked, installed))
+    }
+
+    @Test
+    fun timeOnScreenCountsOneAppAtATime() {
+        fun shown(at: Long, app: String) = UseEvent(at, app, UseKind.Shown)
+        val events = listOf(
+            shown(0, "a"), shown(5, "a"), shown(10, "b"), UseEvent(11, "a", UseKind.Hidden),
+            UseEvent(30, "", UseKind.ScreenOff), shown(50, "a"),
+        )
+        assertEquals(mapOf("a" to 20L, "b" to 20L), watchedByApp(events, 60))
+        // Moving from an app's start-up screen to its main one keeps counting.
+        val opening = listOf(
+            UseEvent(0, "a", UseKind.Shown, "start"), UseEvent(2, "a", UseKind.Shown, "main"),
+            UseEvent(3, "a", UseKind.Hidden, "start"), UseEvent(40, "a", UseKind.Hidden, "main"),
+        )
+        assertEquals(mapOf("a" to 40L), watchedByApp(opening, 60))
+    }
+
+    @Test
+    fun changesFromAPhone() {
+        fun change(json: String, state: TeenState = on) = parentChange(state, org.json.JSONObject(json), 1_000)
+        val hours = change("""{"do":"hours","schoolNight":"21:30","weekendNight":"00:30","wake":"07:00"}""")!!.hours
+        assertEquals(BedtimeHours(21 * 60 + 30, 24 * 60 + 30, java.time.LocalTime.of(7, 0)), hours)
+        assertEquals("00:30", eveningTime(hours.weekendNight).toString())
+        assertEquals(1_000 + 30 * 60_000L, change("""{"do":"extra","minutes":30}""")!!.extraUntil)
+        assertEquals(setOf("a"), change("""{"do":"app","package":"a","allowed":false}""", on.copy(known = setOf("a")))!!.blocked)
+        // Nonsense changes nothing.
+        assertEquals(null, change("""{"do":"extra","minutes":9999}"""))
+        assertEquals(null, change("""{"do":"hours","schoolNight":"12:00","weekendNight":"00:00","wake":"06:00"}"""))
+        assertEquals(null, change("""{"do":"off"}"""))
     }
 }

@@ -47,7 +47,12 @@ data class TeenState(
     val updateUntil: Long = 0,
     val wrongPins: Int = 0,
     val pinWaitUntil: Long = 0,
-)
+    // Hashes of the sign-ins handed to parents' phones (ParentServer.kt), oldest first.
+    val phones: List<String> = emptyList(),
+) {
+    // Once set up, this stick keeps its Continue Watching to itself (Sync.kt).
+    val ownHistory: Boolean get() = on || pinHash.isNotEmpty()
+}
 
 fun TeenState.toJson(): JSONObject = JSONObject()
     .put("on", on).put("pinSalt", pinSalt).put("pinHash", pinHash)
@@ -56,6 +61,7 @@ fun TeenState.toJson(): JSONObject = JSONObject()
     .put("known", JSONArray(known.sorted())).put("blocked", JSONArray(blocked.sorted()))
     .put("paused", paused).put("extraUntil", extraUntil).put("parentUntil", parentUntil).put("updateUntil", updateUntil)
     .put("wrongPins", wrongPins).put("pinWaitUntil", pinWaitUntil)
+    .put("phones", JSONArray(phones))
 
 fun teenStateFrom(json: JSONObject): TeenState {
     val defaults = BedtimeHours()
@@ -78,6 +84,7 @@ fun teenStateFrom(json: JSONObject): TeenState {
         updateUntil = json.optLong("updateUntil"),
         wrongPins = json.optInt("wrongPins"),
         pinWaitUntil = json.optLong("pinWaitUntil"),
+        phones = json.optJSONArray("phones")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty(),
     )
 }
 
@@ -88,8 +95,9 @@ fun hashPin(pin: String, salt: String): String {
 }
 
 fun TeenState.withPin(pin: String): TeenState {
+    require(pin.length == PinDigits && pin.all(Char::isDigit))
     val salt = ByteArray(16).also(SecureRandom()::nextBytes).joinToString("") { "%02x".format(it) }
-    return copy(pinSalt = salt, pinHash = hashPin(pin, salt), wrongPins = 0, pinWaitUntil = 0)
+    return copy(pinSalt = salt, pinHash = hashPin(pin, salt), wrongPins = 0, pinWaitUntil = 0, phones = emptyList())
 }
 
 private const val FreeTries = 5
@@ -189,7 +197,10 @@ object TeenMode {
 
     fun available(context: Context) = TvManager.isOwner(context)
 
-    fun status(context: Context): TeenStatus = teenStatus(TeenStore.read(context), LocalDateTime.now())
+    fun status(context: Context): TeenStatus = status(context, TeenStore.read(context))
+
+    private fun status(context: Context, state: TeenState): TeenStatus =
+        teenStatus(state, LocalDateTime.now(), if (state.on && state.dailyLimit > 0) TeenWatch.minutesToday(context, state.hours.wake) else 0)
 
     // Whether installs, removals and settings want a parent's PIN right now.
     fun needsParent(context: Context): Boolean {
@@ -212,7 +223,7 @@ object TeenMode {
         if (!available(context)) return TeenStatus.Open
         val installed = context.installedTvApps().keys
         val state = if (saved.on && (installed - saved.known).isNotEmpty()) TeenStore.update(context) { it.meet(installed, now) } else saved
-        val status = teenStatus(state, LocalDateTime.now())
+        val status = status(context, state)
         val dpm = context.getSystemService(DevicePolicyManager::class.java)
         val admin = TvManager.component(context)
 
@@ -252,6 +263,7 @@ object TeenMode {
 class TeenShell : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val until = System.currentTimeMillis() + intent.getIntExtra("minutes", 15) * 60_000L
+        if (intent.getStringExtra("do") == "on" && !TeenStore.read(context).ownHistory) WatchHistory.clear(context)
         val state = TeenStore.update(context) { state ->
             when (intent.getStringExtra("do")) {
                 "on" -> state.copy(on = true, known = state.known + context.installedTvApps().keys)

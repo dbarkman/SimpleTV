@@ -62,6 +62,8 @@ object WatchHistory {
         Sync.changed(context)
     }
 
+    fun clear(context: Context) = context.getSharedPreferences(Prefs, Context.MODE_PRIVATE).edit().clear().apply()
+
     fun save(context: Context, packageName: String, entries: List<Watched>) {
         context.getSharedPreferences(Prefs, Context.MODE_PRIVATE).edit()
             .putString(packageName, JSONArray(entries.map { it.title.toJson().put("watchedAt", it.at.toString()) }).toString())

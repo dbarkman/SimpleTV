@@ -21,8 +21,11 @@ private const val Tag = "SimpleTV.Upload"
 private const val PreferredPort = 8723
 private const val MaxUpload = 40 * 1024 * 1024
 
-// A four-digit code the phone needs, so only someone looking at the TV can add or remove photos.
-fun newUploadPin(random: Random = Random.Default): String = random.nextInt(0, 10_000).toString().padStart(4, '0')
+// How long every code and PIN in SimpleTV is.
+const val PinDigits = 6
+
+// A code the phone needs, so only someone looking at the TV can add or remove photos.
+fun newUploadPin(random: Random = Random.Default): String = List(PinDigits) { random.nextInt(10) }.joinToString("")
 
 data class HttpRequest(val method: String, val path: String, val query: Map<String, String>, val headers: Map<String, String>)
 
@@ -167,7 +170,7 @@ fun localAddress(context: Context): String? {
         }
 }
 
-// Asks for the four-digit code shown on the TV.
+// Asks for the code shown on the TV.
 internal fun codePage(wrong: Boolean, heading: String = "Photos for the TV") = """
 <!doctype html>
 <html lang="en">
@@ -188,10 +191,10 @@ internal fun codePage(wrong: Boolean, heading: String = "Photos for the TV") = "
 <body>
 <main>
   <h1>$heading</h1>
-  <p>Enter the four-digit code shown on the TV.</p>
+  <p>Enter the six-digit code shown on the TV.</p>
   ${if (wrong) "<p class=\"wrong\">That code didn't match. Check the TV and try again.</p>" else ""}
   <form method="get" action="/">
-    <input name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="4" autofocus>
+    <input name="pin" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autofocus>
     <button type="submit">Continue</button>
   </form>
 </main>

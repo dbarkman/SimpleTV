@@ -118,7 +118,8 @@ object Sync {
     }
 
     private fun pullFrom(context: Context, peer: String) {
-        val history = JSONObject(String(request(peer, "/sync/history")))
+        // A Teenager Mode stick keeps its Continue Watching to itself, both ways.
+        val history = if (TeenStore.read(context).ownHistory) JSONObject() else JSONObject(String(request(peer, "/sync/history")))
         for (pkg in history.keys()) {
             val theirs = history.getJSONArray(pkg).objects().map { Watched(titleFromJson(it), Instant.parse(it.getString("watchedAt"))) }
             val mine = WatchHistory.entries(context, pkg)
@@ -208,7 +209,7 @@ object Sync {
             }
             request.method == "GET" && request.path == "/sync/history" -> {
                 val json = JSONObject()
-                WatchHistory.all(context).forEach { (pkg, entries) ->
+                if (!TeenStore.read(context).ownHistory) WatchHistory.all(context).forEach { (pkg, entries) ->
                     json.put(pkg, JSONArray(entries.map { it.title.toJson().put("watchedAt", it.at.toString()) }))
                 }
                 writeHttpResponse(out, 200, "application/json", json.toString().toByteArray())

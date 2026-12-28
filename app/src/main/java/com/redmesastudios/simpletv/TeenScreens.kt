@@ -196,6 +196,8 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
             }
             PinStep.Choose -> { chosen = pin; note = ""; step = PinStep.Confirm }
             PinStep.Confirm -> if (pin == chosen) {
+                // The first time, what the other TVs watched goes; from here on this one keeps its own.
+                if (!state.ownHistory) WatchHistory.clear(context)
                 save({ note = ""; step = PinStep.Done }) { it.withPin(pin).copy(on = true, known = it.known + context.installedTvApps().keys) }
             } else {
                 note = "Those didn't match. Start again."
@@ -216,7 +218,7 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
                             PinStep.Choose -> "Choose a parent PIN"
                             else -> "Type it once more"
                         },
-                        about = if (shown == PinStep.Enter) aboutAsk(ask) else "Four digits. It opens installs, settings and extra TV time.",
+                        about = if (shown == PinStep.Enter) aboutAsk(ask) else "Six digits. It opens installs, settings and extra TV time.",
                         note = note,
                         onPin = ::entered,
                     )
@@ -258,9 +260,9 @@ private fun PinPad(title: String, about: String, note: String, onPin: (String) -
     var typed by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
-    // The fourth digit sends it, after a moment to see the last dot fill.
+    // The last digit sends it, after a moment to see the last dot fill.
     LaunchedEffect(typed) {
-        if (typed.length == 4) {
+        if (typed.length == PinDigits) {
             delay(180)
             onPin(typed)
             typed = ""
@@ -271,7 +273,7 @@ private fun PinPad(title: String, about: String, note: String, onPin: (String) -
             BasicText(title, style = SimpleTVType.heroTitle.copy(fontSize = 30.sp, lineHeight = 34.sp))
             BasicText(about, style = SimpleTVType.heroBody.copy(fontSize = 16.sp, lineHeight = 23.sp))
             Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                repeat(4) { i ->
+                repeat(PinDigits) { i ->
                     val fill by animateFloatAsState(if (i < typed.length) 1f else 0f, tween(150), label = "dot")
                     Box(Modifier.size(20.dp).border(2.dp, Ink, CircleShape).padding(4.dp).graphicsLayer { alpha = fill; scaleX = fill; scaleY = fill }.background(Ink, CircleShape))
                 }
@@ -286,7 +288,7 @@ private fun PinPad(title: String, about: String, note: String, onPin: (String) -
                     row.forEach { key ->
                         if (key.isEmpty()) Spacer(Modifier.size(62.dp, 50.dp))
                         else PinKey(key, if (key == "5") Modifier.focusRequester(first) else Modifier) {
-                            typed = if (key == "⌫") typed.dropLast(1) else (typed + key).take(4)
+                            typed = if (key == "⌫") typed.dropLast(1) else (typed + key).take(PinDigits)
                         }
                     }
                 }

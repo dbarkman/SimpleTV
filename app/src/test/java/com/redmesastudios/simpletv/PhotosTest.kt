@@ -26,7 +26,7 @@ class PhotosTest {
     @Test
     fun pinsAreFourDigits() {
         val random = Random(7)
-        repeat(200) { assertTrue(newUploadPin(random).matches(Regex("\\d{4}"))) }
+        repeat(200) { assertTrue(newUploadPin(random).matches(Regex("\\d{6}"))) }
     }
 
     @Test

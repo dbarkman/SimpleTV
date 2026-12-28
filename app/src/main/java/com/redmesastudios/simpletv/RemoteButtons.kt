@@ -89,10 +89,13 @@ class RemoteButtons : AccessibilityService() {
 
     // Teenager Mode's clock. This service outlives whatever app is playing, so it's the one
     // that shuts the TV at bedtime and brings SimpleTV's lock screen to the front.
+    private val parentServer by lazy { ParentServer(applicationContext) }
+
     private suspend fun watchTeenMode() {
         var wasLocked = false
         while (true) {
             if (TeenMode.available(this)) {
+                if (TeenStore.read(this).on) parentServer.start() else parentServer.stop()
                 val status = runCatching { withContext(Dispatchers.IO) { TeenMode.apply(this@RemoteButtons) } }
                     .onFailure { Log.w("SimpleTV.Teen", "Couldn't apply Teenager Mode", it) }
                     .getOrNull()
@@ -419,6 +422,7 @@ class RemoteButtons : AccessibilityService() {
         dismissPrompt()
         dismissPanel()
         scope.cancel()
+        parentServer.stop()
         super.onDestroy()
     }
 

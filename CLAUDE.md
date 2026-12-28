@@ -22,12 +22,12 @@ recommendation feeds, no clutter. Every visual state change animates.
 adb runs over Wi-Fi: `adb connect <stick-ip>:5555`. The stick's sleep timer
 is set to Never; in standby it drops off Wi-Fi and adb can't reach it.
 
-There are two sticks here, one per TV, and one in another household.
+There are three sticks here, one per TV, and one in another household.
 `scripts/setup-stick.sh <stick-ip>` sets one up (install, extras, home screen;
 safe to repeat), and
 `scripts/copy-photos.sh <from-ip> <to-ip>` copies the family photos between
-them. Disabling the stock home can knock the stick off Wi-Fi until someone
-wakes it, so the script does that last.
+them. Disabling the stock home makes the stick forget its Wi-Fi, so the script
+does that last; someone then joins the Wi-Fi again from the TV, with its password.
 
 ## Home screen
 
@@ -52,7 +52,37 @@ tunnel down (Android starts it, then stops it for being idle). Anything that sho
 a phone address uses `localAddress()`, which skips VPNs: with Tailscale up, the
 active network is the tunnel, whose 100.x address phones on the Wi-Fi can't reach.
 Ports: 8723 photo upload, 8724 sync, 8725 Trivia Night, 8726 Imposter, 8727
-settings.
+settings, 8728 Teenager Mode's phone page.
+
+## Teenager Mode
+
+A stick in a teenager's room can lock itself overnight and ask for a parent's
+six-digit PIN before anything is installed, removed or changed in settings. It needs
+SimpleTV to be the stick's device owner, which Android allows only while no account
+is on the stick. Google TV's setup insists on one, so the order is: set up with any
+Google account, turn on Network debugging, run `setup-stick.sh`, join the Wi-Fi again,
+remove the account in Settings, then
+
+```bash
+adb shell dpm set-device-owner com.redmesastudios.simpletv/.TvManager
+```
+
+and add the teenager's own account. Removing the account while the stock home is still
+on forces a factory reset. Then Settings → Teenager Mode on the TV sets the PIN, which
+turns it on. The device owner role survives updates; only a factory reset takes it away.
+
+Everything about it stays on that stick: its settings (`files/teen.json`) aren't synced,
+and it keeps its own Continue Watching. Photos and the games' records are still shared.
+
+While it's on, adb can't install either. Open installs first:
+
+```bash
+adb shell am broadcast -n com.redmesastudios.simpletv/.TeenShell --es do parent --ei minutes 5
+```
+
+`do` also takes `on`, `off`, `pause`, `resume`, `extra` and `status`; only adb's shell may
+send it. Don't check these screens with `uiautomator dump`: it restarts the
+accessibility service.
 
 ## Households and updates
 
@@ -150,6 +180,21 @@ source of truth.
   and a More apps tile, which slides the next page in; Back slides back. Apps
   with a folder open it; the rest launch directly. Focus starts on the
   top-left app of the first page, and every Home press returns it there.
+- `TeenMode.kt` — Teenager Mode's state (`TeenState`, saved by `TeenStore` under a file
+  lock, since two processes change it), the PIN (salted PBKDF2; after five wrong tries each
+  try waits five minutes), where things stand (`teenStatus`), and `TeenMode.apply`, which
+  brings Android in line: it suspends the shut apps, which also closes a playing one, and sets
+  the device owner's restrictions. An app that appears without a parent's PIN starts out
+  blocked. Installs open during bedtime so apps can update. `RemoteButtons` applies it every
+  5 seconds, warns 10 minutes and 1 minute before the TV locks, and sends the Play Store and
+  Android's settings to the PIN, since Android won't suspend those two.
+- `Bedtime.kt` — the overnight hours: 10 PM to 6 AM on Sunday to Thursday nights, midnight to
+  6 AM on Friday and Saturday nights. A night belongs to the evening it starts on.
+- `TeenScreens.kt` — the lock screen, the PIN pad and what the PIN opens. `ParentServer.kt` —
+  the phone page (pause, extra time, bedtimes, daily limit, apps, the week's watch time); it
+  runs in the remote-button service, and a phone signs in once with the PIN and is remembered
+  until the PIN changes. `TeenWatch.kt` — time on screen per app, from Android's usage log.
+  `TvManager.kt` — the device owner component.
 - `RemoveApp.kt` — holding OK on an app tile for 1.5 s shows "Remove <app> from
   this TV?" (Cancel selected). The prompt takes no focus: the home screen steers
   it with Left/Right/OK/Back and swallows the held OK's release. Remove hands
@@ -166,7 +211,7 @@ source of truth.
   each line becomes a record with a fixed id dated 0, added only where that id
   is new, so phone edits stick and lines added later still arrive. The
   Settings screen runs a small web server (only while it shows) with a QR code
-  and a four-digit code; the phone page edits everything and each change
+  and a six-digit code; the phone page edits everything and each change
   saves at once.
 - `ChannelData.kt` / `ChannelScreens.kt` — the channel pages: Weather (now, NWS
   alerts, 6 days; Down selects a day and OK opens it: the forecaster's words for
@@ -189,7 +234,7 @@ source of truth.
   Up/Down change the time per photo (5 s to 2 min, kept on the box), OK opens
   "Add family photos", Back leaves. "Add family
   photos" runs a small web server on the home network only while it's showing,
-  with a QR code and a fresh four-digit code; phones pick photos, the page
+  with a QR code and a fresh six-digit code; phones pick photos, the page
   shrinks them, and the stick decodes (JPEG/PNG/HEIC), turns upright and
   resizes each to 1920×1080 in `files/photos`. The page also lists and removes
   photos. Photos never leave the stick and never go in the repo. The slideshow
