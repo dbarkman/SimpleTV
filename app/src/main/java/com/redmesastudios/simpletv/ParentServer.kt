@@ -28,13 +28,16 @@ fun eveningMinutes(time: LocalTime): Int = (time.hour * 60 + time.minute).let { 
 fun eveningTime(minutes: Int): LocalTime = LocalTime.of(minutes / 60 % 24, minutes % 60)
 
 // One change from a parent's phone, or null if it doesn't make sense.
-fun parentChange(state: TeenState, json: JSONObject, now: Long): TeenState? = runCatching {
+fun parentChange(state: TeenState, json: JSONObject, now: Long, installed: Set<String> = emptySet()): TeenState? = runCatching {
     when (json.getString("do")) {
         "pause" -> state.copy(paused = true)
         "resume" -> state.copy(paused = false)
         "extra" -> state.copy(extraUntil = now + json.getInt("minutes").also { require(it in 1..240) } * 60_000L, paused = false)
         "endExtra" -> state.copy(extraUntil = 0)
         "open" -> state.copy(parentUntil = now + ParentMinutes * 60_000L)
+        "off" -> state.copy(on = false, paused = false)
+        // Whatever was installed while it was off, a parent let in.
+        "on" -> state.copy(on = true, known = state.known + installed)
         "close" -> state.copy(parentUntil = 0)
         "hours" -> state.copy(
             hours = BedtimeHours(
@@ -51,6 +54,14 @@ fun parentChange(state: TeenState, json: JSONObject, now: Long): TeenState? = ru
         else -> null
     }
 }.getOrNull()
+
+// A new PIN from a phone that's signed in, given the old one too: whether it took, and the
+// state to keep. Every other phone is signed out.
+fun changePin(state: TeenState, old: String, new: String, phone: String, now: Long): Pair<Boolean, TeenState> {
+    if (new.length != PinDigits || !new.all { it in '0'..'9' }) return false to state
+    val (ok, after) = state.tryPin(old, now)
+    return ok to if (ok) after.withPin(new).copy(phones = listOf(phone)) else after
+}
 
 // Teenager Mode's page for a parent's phone, on the home network. It runs in the
 // remote-button service, so it answers whatever the TV is showing. A phone signs in with the
@@ -96,10 +107,26 @@ class ParentServer(private val context: Context) {
                     val json = runCatching { JSONObject(body) }.getOrNull() ?: return text(out, 400, "That didn't work.")
                     val now = System.currentTimeMillis()
                     var understood = false
-                    TeenStore.update(context) { state -> parentChange(state, json, now)?.also { understood = true } ?: state }
+                    val installed = context.installedTvApps().keys
+                    TeenStore.update(context) { state -> parentChange(state, json, now, installed)?.also { understood = true } ?: state }
                     if (!understood) return text(out, 400, "Check that and try again.")
                     TeenMode.apply(context)
                     page(out)
+                }
+                request.method == "POST" && request.path == "/api/pin" -> {
+                    val json = runCatching { JSONObject(body) }.getOrNull() ?: return text(out, 400, "That didn't work.")
+                    val now = System.currentTimeMillis()
+                    var changed = false
+                    val state = TeenStore.update(context) { before ->
+                        val (ok, after) = changePin(before, json.optString("old"), json.optString("new"), phoneHash(request.headers["x-phone"].orEmpty()), now)
+                        changed = ok
+                        after
+                    }
+                    when {
+                        changed -> page(out)
+                        now < state.pinWaitUntil -> text(out, 400, "Too many tries. Wait five minutes.")
+                        else -> text(out, 400, "That's not the PIN you have now.")
+                    }
                 }
                 else -> text(out, 404, "Not found")
             }
@@ -179,7 +206,9 @@ private val ParentPage = """
   .row > :first-child, label.toggle span { flex:1; }
   input[type=checkbox] { width:24px; height:24px; accent-color:var(--ink); }
   input[type=time], select { font-size:17px; padding:9px; border:1px solid var(--edge); border-radius:10px; background:#fff; color:var(--ink); }
-  #pin { width:100%; font-size:28px; letter-spacing:8px; text-align:center; padding:12px; border:2px solid var(--ink); border-radius:12px; background:var(--card); }
+  .pin { width:100%; font-size:28px; letter-spacing:8px; text-align:center; padding:12px; border:2px solid var(--ink); border-radius:12px; background:var(--card); }
+  .pin.small { font-size:20px; letter-spacing:4px; border-width:1.5px; }
+  .pin.small::placeholder { font-size:16px; letter-spacing:0; }
   button { padding:14px; border:1.5px solid var(--ink); border-radius:12px; background:none; color:var(--ink); font-size:17px; font-weight:700; width:100%; transition:background .2s, color .2s; }
   button.main { background:var(--ink); color:#FBF4EA; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
@@ -193,9 +222,13 @@ private val ParentPage = """
 <main id="login">
   <h1>Teenager Mode</h1>
   <p>Type the parent PIN. This phone stays signed in.</p>
-  <form id="pinForm"><input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autocomplete="off"><button class="main" style="margin-top:14px">Continue</button></form>
+  <form id="pinForm"><input id="pin" class="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autocomplete="off"><button class="main" style="margin-top:14px">Continue</button></form>
 </main>
 <main id="page" hidden>
+  <section id="ask" hidden style="padding:14px; margin-bottom:20px">
+    <p style="color:var(--ink)">The TV is waiting for you.</p>
+    <button class="main" id="answer"></button>
+  </section>
   <h1 id="title"></h1>
   <p id="about"></p>
   <button class="main" id="pause"></button>
@@ -220,11 +253,23 @@ private val ParentPage = """
   <h2>This week</h2>
   <p>Time with each app on screen. Days run from one morning to the next.</p>
   <section id="week"></section>
+
+  <h2>Parent PIN</h2>
+  <p>Changing it signs out every other phone.</p>
+  <form id="newPin">
+    <input id="oldPin" class="pin small" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autocomplete="off" placeholder="PIN now">
+    <div class="two"><input id="pin1" class="pin small" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autocomplete="off" placeholder="New PIN"><input id="pin2" class="pin small" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="$PinDigits" autocomplete="off" placeholder="Once more"></div>
+    <button style="margin-top:10px">Change the PIN</button>
+  </form>
+  <button id="power" style="margin-top:28px"></button>
 </main>
 <div id="toast"></div>
 <script>
   var el = function (id) { return document.getElementById(id); };
   var phone = localStorage.getItem('phone') || '';
+  // What the TV is waiting for, from the code on its screen.
+  var ask = new URLSearchParams(location.search).get('ask');
+  var asks = { AppStore: 'Open the app store', TvSettings: 'Open the TV\'s settings', Changes: 'Let apps be removed for 15 minutes', Menu: 'Show Get Apps and Settings for 15 minutes' };
   var last = null, toastTimer;
   function toast(text) { el('toast').textContent = text; el('toast').className = 'show'; clearTimeout(toastTimer); toastTimer = setTimeout(function () { el('toast').className = ''; }, 1800); }
   function show(id) {
@@ -247,9 +292,15 @@ private val ParentPage = """
     last = s;
     var back = s.until ? ' until ' + clock(s.until.split('T')[1]) : '';
     el('title').textContent = !s.on ? 'Teenager Mode is off' : s.lock === 'Paused' ? 'The TV is paused' : s.lock === 'Bedtime' ? 'The TV is off for the night' : s.lock ? 'Today\'s TV time is used up' : 'The TV is on';
-    el('about').textContent = !s.on ? 'Turn it on from the TV\'s Settings.' : s.lock ? (s.lock === 'Paused' ? 'It stays off until you turn it back on.' : 'Off' + back + '.') : (s.extraLeft ? 'Extra time: ' + span(s.extraLeft) + ' left.' : span(s.week[0].minutes) + ' watched today.');
+    el('about').textContent = !s.on ? 'Bedtime, limits and locked apps are all off.' : s.lock ? (s.lock === 'Paused' ? 'It stays off until you turn it back on.' : 'Off' + back + '.') : (s.extraLeft ? 'Extra time: ' + span(s.extraLeft) + ' left.' : span(s.week[0].minutes) + ' watched today.');
     el('pause').textContent = s.paused ? 'Turn the TV back on' : 'Pause the TV now';
-    el('open').textContent = s.openLeft ? 'Close installs and settings (' + s.openLeft + ' min left)' : 'Open installs and settings for 15 minutes';
+    el('open').textContent = s.openLeft ? 'Hide Get Apps and Settings (' + s.openLeft + ' min left)' : asks.Menu;
+    el('ask').hidden = !(s.on && asks[ask]);
+    el('answer').textContent = asks[ask] || '';
+    el('open').hidden = !el('ask').hidden || !s.on;
+    el('pause').hidden = !s.on;
+    document.querySelectorAll('[data-extra]').forEach(function (b) { b.hidden = !s.on; });
+    el('power').textContent = s.on ? 'Turn off Teenager Mode' : 'Turn on Teenager Mode';
     ['schoolNight', 'weekendNight', 'wake'].forEach(function (k) { if (document.activeElement !== el(k)) el(k).value = s[k]; });
     el('limit').value = s.limit;
     el('apps').innerHTML = '';
@@ -278,7 +329,20 @@ private val ParentPage = """
       .catch(function (e) { toast(e.message); }).then(function () { el('pin').value = ''; });
   };
   el('pause').onclick = function () { send({ do: last.paused ? 'resume' : 'pause' }, last.paused ? 'The TV is back on' : 'Paused'); };
-  el('open').onclick = function () { send({ do: last.openLeft ? 'close' : 'open' }, last.openLeft ? 'Closed' : 'Open for 15 minutes'); };
+  el('open').onclick = function () { send({ do: last.openLeft ? 'close' : 'open' }, last.openLeft ? 'Hidden' : 'Showing for 15 minutes'); };
+  el('answer').onclick = function () {
+    call('/api/teen', { do: 'open' }).then(function (s) { ask = null; history.replaceState(null, '', '/'); render(s); toast('Done. Look at the TV.'); }).catch(fail);
+  };
+  el('power').onclick = function () {
+    if (last.on && !confirm('Turn off Teenager Mode? Bedtime and locked apps stop until you turn it on again.')) return;
+    send({ do: last.on ? 'off' : 'on' }, last.on ? 'Teenager Mode is off' : 'Teenager Mode is on');
+  };
+  el('newPin').onsubmit = function (e) {
+    e.preventDefault();
+    if (!/^[0-9]{$PinDigits}$/.test(el('pin1').value)) return toast('The new PIN needs $PinDigits digits.');
+    if (el('pin1').value !== el('pin2').value) return toast('The new PINs don\'t match.');
+    call('/api/pin', { old: el('oldPin').value, new: el('pin1').value }).then(function (s) { render(s); el('newPin').reset(); document.activeElement.blur(); toast('PIN changed'); }).catch(fail);
+  };
   document.querySelectorAll('[data-extra]').forEach(function (b) { b.onclick = function () { send({ do: 'extra', minutes: +b.dataset.extra }, 'Extra time added'); }; });
   ['schoolNight', 'weekendNight', 'wake'].forEach(function (k) { el(k).onblur = function () {
     if (last && el(k).value && el(k).value !== last[k]) send({ do: 'hours', schoolNight: el('schoolNight').value, weekendNight: el('weekendNight').value, wake: el('wake').value });

@@ -95,7 +95,7 @@ class RemoteButtons : AccessibilityService() {
         var wasLocked = false
         while (true) {
             if (TeenMode.available(this)) {
-                if (TeenStore.read(this).on) parentServer.start() else parentServer.stop()
+                if (TeenStore.read(this).ownHistory) parentServer.start() else parentServer.stop()
                 val status = runCatching { withContext(Dispatchers.IO) { TeenMode.apply(this@RemoteButtons) } }
                     .onFailure { Log.w("SimpleTV.Teen", "Couldn't apply Teenager Mode", it) }
                     .getOrNull()

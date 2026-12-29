@@ -121,6 +121,11 @@ fun TeenState.meet(installed: Set<String>, now: Long): TeenState {
     return copy(known = known + fresh, blocked = if (now < parentUntil) blocked else blocked + fresh)
 }
 
+// Whether a parent's phone has done what the TV was waiting for since it began waiting: more
+// time, or opening installs and settings.
+fun phoneAnswered(ask: ParentAsk, began: TeenState, now: TeenState, status: TeenStatus): Boolean =
+    if (ask == ParentAsk.MoreTime) status !is TeenStatus.Locked else now.parentUntil > began.parentUntil || now.on != began.on
+
 enum class LockReason { Bedtime, Paused, DailyLimit }
 
 sealed interface TeenStatus {

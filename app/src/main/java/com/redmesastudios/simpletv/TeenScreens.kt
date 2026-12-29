@@ -163,16 +163,18 @@ fun LockScreen(lock: TeenStatus.Locked, onAsk: () -> Unit) {
     }
 }
 
-private enum class PinStep { Enter, Choose, Confirm, Done }
+private enum class PinStep { Phone, Enter, Choose, Confirm, Done }
 
-// Asks for the parent's PIN, then does what it was wanted for. The first visit sets the PIN,
-// which turns Teenager Mode on.
+// Asks for a parent, then does what they were wanted for. It shows a code to scan, so the PIN is
+// typed on the parent's phone (ParentServer.kt) where nobody can watch; the keypad is there
+// for when there's no phone. The first visit sets the PIN, which turns Teenager Mode on.
 @Composable
 fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(TeenStore.read(context)) }
-    var step by remember { mutableStateOf(if (state.pinHash.isEmpty()) PinStep.Choose else PinStep.Enter) }
+    val address = remember { localAddress(context)?.let { "http://$it:$ParentPort" } }
+    var step by remember { mutableStateOf(if (state.pinHash.isEmpty()) PinStep.Choose else if (address == null) PinStep.Enter else PinStep.Phone) }
     var chosen by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
     BackHandler { onClose() }
@@ -193,6 +195,21 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
             ParentAsk.Changes -> openForParent(onClose)
             ParentAsk.MoreTime -> if (state.paused) save(onClose) { it.copy(paused = false) } else step = PinStep.Done
             ParentAsk.Menu -> step = PinStep.Done
+        }
+    }
+
+    if (step == PinStep.Phone) LaunchedEffect(Unit) {
+        val began = state
+        while (true) {
+            delay(500)
+            val answered = withContext(Dispatchers.IO) {
+                runCatching { phoneAnswered(ask, began, TeenStore.read(context), TeenMode.status(context)) }.getOrDefault(false)
+            }
+            if (!answered) continue
+            onClose()
+            if (ask == ParentAsk.AppStore) context.openAppStore()
+            if (ask == ParentAsk.TvSettings) context.openSystemSettings()
+            break
         }
     }
 
@@ -218,7 +235,7 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
                 note = "Those didn't match. Start again."
                 step = PinStep.Choose
             }
-            PinStep.Done -> Unit
+            PinStep.Phone, PinStep.Done -> Unit
         }
     }
 
@@ -226,7 +243,14 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
         HomeScene(modifier = Modifier.fillMaxSize())
         Box(Modifier.background(Ground, RoundedCornerShape(20.dp)).border(1.dp, Outline, RoundedCornerShape(20.dp)).padding(36.dp)) {
             AnimatedContent(step, transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) }, label = "parentStep") { shown ->
-                if (shown != PinStep.Done) {
+                if (shown == PinStep.Phone) {
+                    Choices(
+                        "Ask a parent",
+                        "$address/?ask=${ask.name}",
+                        "Scan this with a parent's phone, on the same Wi-Fi, to ${aboutPhone(ask)}.",
+                        listOf("Use the remote instead" to { step = PinStep.Enter }),
+                    )
+                } else if (shown != PinStep.Done) {
                     PinPad(
                         title = when (shown) {
                             PinStep.Enter -> "Parent PIN"
@@ -238,29 +262,37 @@ fun ParentScreen(ask: ParentAsk, onClose: () -> Unit) {
                         onPin = ::entered,
                     )
                 } else if (ask == ParentAsk.MoreTime) {
-                    Choices("How much longer?", null, choices = listOf(30, 60).map { minutes ->
+                    Choices("How much longer?", null, null, listOf(30, 60).map { minutes ->
                         "$minutes minutes" to { save(onClose) { it.copy(extraUntil = System.currentTimeMillis() + minutes * 60_000L) } }
                     })
                 } else {
-                    val address = remember { localAddress(context)?.let { "http://$it:$ParentPort" } }
                     if (state.on) {
                         Choices(
                             "Teenager Mode is on",
                             address,
-                            note = "Get Apps and Settings are hidden. The remote's settings button and your PIN bring you back here.",
-                            choices = listOf(
+                            "Scan this with your phone, on the same Wi-Fi, to pause the TV, give extra time, and set bedtimes and apps. Save the page to come back to it: $address\n\n" +
+                                "Get Apps and Settings are hidden. The remote's settings button shows a code for your phone to bring them back.",
+                            listOf(
                                 "Show Get Apps and Settings for $ParentMinutes minutes" to { openForParent(onClose) },
                                 "Change the PIN" to { step = PinStep.Choose },
                                 "Turn off Teenager Mode" to { save(onClose) { it.copy(on = false, paused = false) } },
                             ),
                         )
                     } else {
-                        Choices("Teenager Mode is off", null, choices = listOf("Turn it on" to { save { it.copy(on = true) } }))
+                        Choices("Teenager Mode is off", null, null, listOf("Turn it on" to { save { it.copy(on = true, known = it.known + context.installedTvApps().keys) } }))
                     }
                 }
             }
         }
     }
+}
+
+private fun aboutPhone(ask: ParentAsk) = when (ask) {
+    ParentAsk.AppStore -> "open the app store"
+    ParentAsk.TvSettings -> "open the TV's settings"
+    ParentAsk.Changes -> "let apps be removed"
+    ParentAsk.MoreTime -> "turn the TV back on"
+    ParentAsk.Menu -> "change Teenager Mode or open installs and settings"
 }
 
 private fun aboutAsk(ask: ParentAsk) = when (ask) {
@@ -326,22 +358,16 @@ private fun PinKey(label: String, modifier: Modifier, onClick: () -> Unit) {
     ) { BasicText(label, style = SimpleTVType.button.copy(color = text, fontSize = 20.sp)) }
 }
 
-// A short list of things to pick, with the phone page's code beside it when there is one.
+// A short list of things to pick, with a code to scan beside it when there is one.
 @Composable
-private fun Choices(title: String, address: String?, note: String? = null, choices: List<Pair<String, () -> Unit>>) {
+private fun Choices(title: String, scan: String?, about: String?, choices: List<Pair<String, () -> Unit>>) {
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
     Row(horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.CenterVertically) {
-        address?.let { QrCode(it, Modifier.size(220.dp)) }
+        scan?.let { QrCode(it, Modifier.size(220.dp)) }
         Column(Modifier.width(430.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             BasicText(title, style = SimpleTVType.heroTitle.copy(fontSize = 30.sp, lineHeight = 34.sp))
-            address?.let {
-                BasicText(
-                    "Scan this with your phone, on the same Wi-Fi, to pause the TV, give extra time, and set bedtimes and apps. Save the page to come back to it: $it",
-                    style = SimpleTVType.heroBody.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                )
-            }
-            note?.let { BasicText(it, style = SimpleTVType.heroBody.copy(fontSize = 15.sp, lineHeight = 22.sp)) }
+            about?.let { BasicText(it, style = SimpleTVType.heroBody.copy(fontSize = 15.sp, lineHeight = 22.sp)) }
             choices.forEachIndexed { i, (label, act) -> TeenButton(label, if (i == 0) Modifier.focusRequester(first) else Modifier, onClick = act) }
             BasicText("Back to leave", style = SimpleTVType.hint.copy(color = InkSoft))
         }

@@ -91,6 +91,35 @@ class TeenModeTest {
         // Nonsense changes nothing.
         assertEquals(null, change("""{"do":"extra","minutes":9999}"""))
         assertEquals(null, change("""{"do":"hours","schoolNight":"12:00","weekendNight":"00:00","wake":"06:00"}"""))
-        assertEquals(null, change("""{"do":"off"}"""))
+        assertEquals(null, change("""{"do":"dance"}"""))
+        assertFalse(change("""{"do":"off"}""")!!.on)
+        // Turning it on again allows what a parent installed while it was off.
+        val again = parentChange(on.copy(on = false, known = setOf("a")), org.json.JSONObject("""{"do":"on"}"""), 0, setOf("a", "b"))!!
+        assertTrue(again.on)
+        assertEquals(emptySet<String>(), again.meet(setOf("a", "b"), 0).blocked)
+    }
+
+    @Test
+    fun newPinFromAPhone() {
+        val state = on.withPin("246810").copy(phones = listOf("mine", "other"))
+        val (changed, after) = changePin(state, "246810", "135791", "mine", 0)
+        assertTrue(changed)
+        assertTrue(after.tryPin("135791", 0).first)
+        assertEquals(listOf("mine"), after.phones)
+        val (wrong, still) = changePin(state, "000000", "135791", "mine", 0)
+        assertFalse(wrong)
+        assertEquals(1, still.wrongPins)
+        assertTrue(still.tryPin("246810", 0).first)
+        assertEquals(false to state, changePin(state, "246810", "1234", "mine", 0))
+    }
+
+    @Test
+    fun theTvWaitsForAPhone() {
+        val began = on.copy(parentUntil = 5_000)
+        val locked = TeenStatus.Locked(LockReason.Paused, null)
+        assertFalse(phoneAnswered(ParentAsk.Menu, began, began, TeenStatus.Open))
+        assertTrue(phoneAnswered(ParentAsk.AppStore, began, began.copy(parentUntil = 9_000), TeenStatus.Open))
+        assertFalse(phoneAnswered(ParentAsk.MoreTime, began, began.copy(parentUntil = 9_000), locked))
+        assertTrue(phoneAnswered(ParentAsk.MoreTime, began, began, TeenStatus.Open))
     }
 }

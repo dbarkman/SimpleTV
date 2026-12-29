@@ -75,8 +75,10 @@ Everything about it stays on that stick: its settings (`files/teen.json`) aren't
 and it keeps its own Continue Watching. Photos and the games' records are still shared.
 
 While it's on, the home screen shows no Get Apps or Settings button and holding OK on an app
-opens it like a press. The remote's Settings button is the parent's way in: the PIN, then Teenager
-Mode's menu, which can bring the buttons back for 15 minutes.
+opens it like a press. The remote's Settings button is the parent's way in. Wherever a parent
+is needed the TV shows a QR code: the parent's phone opens the page on port 8728, signs in
+with the PIN (once per phone) and answers there, so nobody can watch the PIN being typed. The TV
+waits and carries on by itself. "Use the remote instead" gives the keypad.
 
 While it's on, adb can't install either. Open installs first:
 
@@ -131,7 +133,7 @@ adb shell settings put secure accessibility_enabled 1
 | Free TV | FEATURED_APP_1 | family photo screensaver (asks first over another app) |
 | ★ Star | MACRO_1 | SimpleTV search |
 | 👤 Person | PROFILE_SWITCH | SimpleTV Continue Watching |
-| ⚙ Settings | NOTIFICATION | Android settings (Teenager Mode's PIN and menu while it's on) |
+| ⚙ Settings | NOTIFICATION | Android settings (Teenager Mode's code for a parent's phone while it's on) |
 | Channel ▲ / ▼ | CHANNEL_UP / DOWN | play / pause the playing app |
 | TV | GUIDE (or TV) | info panel over the playing app |
 
@@ -194,9 +196,9 @@ source of truth.
   Android's settings to the PIN, since Android won't suspend those two.
 - `Bedtime.kt` — the overnight hours: 10 PM to 6 AM on Sunday to Thursday nights, midnight to
   6 AM on Friday and Saturday nights. A night belongs to the evening it starts on.
-- `TeenScreens.kt` — the lock screen, the PIN pad and what the PIN opens. `ParentServer.kt` —
-  the phone page (pause, extra time, bedtimes, daily limit, apps, the week's watch time); it
-  runs in the remote-button service, and a phone signs in once with the PIN and is remembered
+- `TeenScreens.kt` — the lock screen, the code for a parent's phone, the PIN pad and what the PIN opens. `ParentServer.kt` —
+  the phone page (answering the TV, pause, extra time, bedtimes, daily limit, apps, the week's
+  watch time, changing the PIN, on and off); it runs in the remote-button service once a PIN is set, and a phone signs in once with the PIN and is remembered
   until the PIN changes. `TeenWatch.kt` — time on screen per app, from Android's usage log.
   `TvManager.kt` — the device owner component.
 - `RemoveApp.kt` — holding OK on an app tile for 1.5 s shows "Remove <app> from
