@@ -218,7 +218,9 @@ source of truth.
   is new, so phone edits stick and lines added later still arrive. The
   Settings screen runs a small web server (only while it shows) with a QR code
   and a six-digit code; the phone page edits everything and each change
-  saves at once.
+  saves at once. A message can also stand in for the greeting on every TV in the household
+  until a set time, sent to any one stick (`HouseShell`; without `say` it clears):
+  `adb shell "am broadcast -n com.redmesastudios.simpletv/.HouseShell --es say 'Hello!' --es until 2027-01-01T00:00"`.
 - `ChannelData.kt` / `ChannelScreens.kt` — the channel pages: Weather (now, NWS
   alerts, 6 days; Down selects a day and OK opens it: the forecaster's words for
   the day and night, rain chance, wind and every third hour's temperature,

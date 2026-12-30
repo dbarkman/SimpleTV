@@ -96,6 +96,13 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
+        <!-- A message in place of the greeting, over adb, held to adb's shell the same way. See
+             HouseSettings.kt. -->
+        <receiver
+            android:name=".HouseShell"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <!-- How an update install went, or Android's prompt for it. See Updater.kt. -->
         <receiver
             android:name=".UpdateResult"

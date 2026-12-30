@@ -1,12 +1,15 @@
 package com.redmesastudios.simpletv
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
+import java.time.LocalDateTime
 import java.time.MonthDay
 import java.util.UUID
 
@@ -23,15 +26,22 @@ import java.util.UUID
 const val HouseCollection = "house"
 private const val CardsId = "cards"
 private const val PacksId = "packs"
+private const val MessageId = "message"
 private const val FamilyPrefix = "family:"
 
 data class StoredFamilyDay(val id: String, val day: FamilyDay)
+
+// Words the home screen says in place of its greeting, until a set time.
+data class HouseMessage(val text: String, val until: LocalDateTime)
 
 data class HouseState(
     val familyDays: List<StoredFamilyDay>,
     val hiddenCards: Set<Channel>,
     val packs: Set<Pack>,
-)
+    val message: HouseMessage? = null,
+) {
+    fun messageAt(now: LocalDateTime): String? = message?.takeIf { now < it.until }?.text
+}
 
 // The seed id for a line of birthdays.txt: the same on every stick, from the line itself.
 fun seedId(day: FamilyDay): String {
@@ -61,6 +71,9 @@ fun cardsRecord(hidden: Set<Channel>, at: Long): SharedRecord =
 fun packsRecord(packs: Set<Pack>, at: Long): SharedRecord =
     record(JSONObject().put("id", PacksId).put("at", at).put("packs", JSONArray(packs.map { it.key })))
 
+fun messageRecord(message: HouseMessage, at: Long): SharedRecord =
+    record(JSONObject().put("id", MessageId).put("at", at).put("text", message.text).put("until", message.until.toString()))
+
 private fun record(json: JSONObject) = SharedRecord(json.getString("id"), json.getLong("at"), json.toString())
 
 // The settings the records add up to, with the build's packs where none were chosen.
@@ -79,7 +92,10 @@ fun houseState(records: List<SharedRecord>, defaultPacks: Set<Pack>): HouseState
     val packs = byId[PacksId]?.optJSONArray("packs")?.let { array ->
         (0 until array.length()).mapNotNull { i -> Pack.entries.firstOrNull { it.key == array.optString(i) } }.toSet()
     } ?: defaultPacks
-    return HouseState(family, hidden, packs)
+    val message = byId[MessageId]?.takeIf { !it.optBoolean("removed") }?.let { json ->
+        runCatching { HouseMessage(json.getString("text"), LocalDateTime.parse(json.getString("until"))) }.getOrNull()
+    }
+    return HouseState(family, hidden, packs, message)
 }
 
 object HouseSettings {
@@ -109,8 +125,28 @@ object HouseSettings {
 
     fun setPacks(context: Context, packs: Set<Pack>) = save(context, packsRecord(packs, System.currentTimeMillis()))
 
+    fun setMessage(context: Context, message: HouseMessage) = save(context, messageRecord(message, System.currentTimeMillis()))
+
+    fun clearMessage(context: Context) = save(context, removedRecord(MessageId, System.currentTimeMillis()))
+
     private fun save(context: Context, record: SharedRecord) {
         val (_, changed) = SharedRecords.merge(context, HouseCollection, listOf(record))
         if (changed) Sync.changed(context)
+    }
+}
+
+// A message in place of the greeting, over adb. Only adb's shell holds DUMP:
+//   adb shell "am broadcast -n com.redmesastudios.simpletv/.HouseShell --es say 'Hello!' --es until 2027-01-01T00:00"
+// Without "say" it clears the message.
+class HouseShell : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val text = intent.getStringExtra("say")?.trim().orEmpty()
+        val until = runCatching { LocalDateTime.parse(intent.getStringExtra("until")) }.getOrNull()
+        when {
+            text.isEmpty() -> HouseSettings.clearMessage(context)
+            until == null -> return setResult(1, "until is missing or isn't a date and time", null)
+            else -> HouseSettings.setMessage(context, HouseMessage(text, until))
+        }
+        setResult(0, "message=${HouseSettings.state.value.message}", null)
     }
 }

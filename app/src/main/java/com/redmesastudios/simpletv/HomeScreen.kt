@@ -242,7 +242,8 @@ fun HomeScreen(
         Column(Modifier.fillMaxSize().padding(start = 60.dp, end = 60.dp, top = 32.dp, bottom = 28.dp)) {
             Header(
                 now = if (scene.preview != null) scene.day.atTime(now.toLocalTime()) else now,
-                greeting = celebrationGreeting(scene.family)
+                greeting = (if (scene.preview == null) house.messageAt(now) else null)
+                    ?: celebrationGreeting(scene.family)
                     ?: holidayGreeting(scene.holiday, scene.day)
                     ?: greetingFor(now.hour),
                 searchButton = searchButton,
@@ -332,7 +333,9 @@ private fun Header(
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
         // A long greeting (two names, say) shrinks to fit beside the buttons rather than crowd them.
         Column(Modifier.weight(1f).padding(end = 24.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            BasicText(greeting, style = SimpleTVType.greeting, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = SimpleTVType.greeting.fontSize))
+            AnimatedContent(greeting, transitionSpec = { fadeIn(tween(600)) togetherWith fadeOut(tween(600)) }, label = "greeting") { words ->
+                BasicText(words, style = SimpleTVType.greeting, maxLines = 1, autoSize = TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = SimpleTVType.greeting.fontSize))
+            }
             BasicText(now.format(DateFormat), style = SimpleTVType.date)
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(5.dp)) {

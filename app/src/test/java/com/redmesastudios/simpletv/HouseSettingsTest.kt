@@ -6,6 +6,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalDateTime
 import java.time.MonthDay
 
 class HouseSettingsTest {
@@ -42,6 +43,17 @@ class HouseSettingsTest {
         val later = baked + parseFamilyDays("03-10 birthday Sam")
         val merged = mergeShared(before, seedRecords(later))
         assertEquals(listOf("Alex", "Sam", "Pat & Jo"), houseState(merged, DefaultPacks).familyDays.map { it.day.name })
+    }
+
+    @Test
+    fun aMessageShowsUntilItsTime() {
+        val until = LocalDateTime.of(2026, 7, 5, 0, 0)
+        val said = listOf(messageRecord(HouseMessage("Welcome home!", until), at = 1))
+        val state = houseState(said, DefaultPacks)
+        assertEquals("Welcome home!", state.messageAt(until.minusMinutes(1)))
+        assertNull(state.messageAt(until))
+        assertNull(houseState(mergeShared(said, listOf(removedRecord("message", at = 2))), DefaultPacks).message)
+        assertNull(houseState(emptyList(), DefaultPacks).messageAt(until))
     }
 
     @Test
