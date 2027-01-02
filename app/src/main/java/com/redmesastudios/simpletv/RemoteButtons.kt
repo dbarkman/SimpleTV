@@ -2,13 +2,17 @@ package com.redmesastudios.simpletv
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.util.TypedValue
@@ -85,6 +89,28 @@ class RemoteButtons : AccessibilityService() {
             }
         }
         scope.launch { watchTeenMode() }
+        registerReceiver(screensaver, IntentFilter().apply { addAction(Intent.ACTION_DREAMING_STARTED); addAction(Intent.ACTION_DREAMING_STOPPED) }, RECEIVER_NOT_EXPORTED)
+    }
+
+    // The screensaver keeps the screen on over whatever app was there, which isn't watching it.
+    private var screensaverUp = false
+    private val screensaver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            screensaverUp = intent.action == Intent.ACTION_DREAMING_STARTED
+        }
+    }
+
+    // Notes the app in front in Teenager Mode's watch log (TeenWatch.kt).
+    private suspend fun noteWatching(state: TeenState) {
+        // Just restarted under an open app, no window has changed yet: whatever's playing is in front.
+        val app = (foregroundPackage ?: playingApp(this))?.takeIf { it !in NoTile && !screensaverUp && getSystemService(PowerManager::class.java).isInteractive }
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (app == null) TeenWatch.settle(this@RemoteButtons)
+                else TeenWatch.note(this@RemoteButtons, nowWatching(this@RemoteButtons, app), state.hours.wake)
+            }
+                .onFailure { Log.w("SimpleTV.Teen", "Couldn't log what's on", it) }
+        }
     }
 
     // Teenager Mode's clock. This service outlives whatever app is playing, so it's the one
@@ -95,7 +121,9 @@ class RemoteButtons : AccessibilityService() {
         var wasLocked = false
         while (true) {
             if (TeenMode.available(this)) {
-                if (TeenStore.read(this).ownHistory) parentServer.start() else parentServer.stop()
+                val state = TeenStore.read(this)
+                if (state.ownHistory) parentServer.start() else parentServer.stop()
+                if (state.ownHistory) noteWatching(state)
                 val status = runCatching { withContext(Dispatchers.IO) { TeenMode.apply(this@RemoteButtons) } }
                     .onFailure { Log.w("SimpleTV.Teen", "Couldn't apply Teenager Mode", it) }
                     .getOrNull()
@@ -423,6 +451,7 @@ class RemoteButtons : AccessibilityService() {
         dismissPrompt()
         dismissPanel()
         scope.cancel()
+        runCatching { unregisterReceiver(screensaver) }
         parentServer.stop()
         super.onDestroy()
     }

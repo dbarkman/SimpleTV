@@ -11,13 +11,17 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneId
 import kotlin.concurrent.thread
 
 private const val Tag = "SimpleTV.Parent"
 private const val MaxBody = 16 * 1024
 private const val PhonesKept = 10
+private const val EarlierDays = 30
 
 fun phoneHash(token: String): String =
     MessageDigest.getInstance("SHA-256").digest(token.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -103,6 +107,12 @@ class ParentServer(private val context: Context) {
                 request.method == "POST" && request.path == "/api/login" -> login(body, out)
                 phoneHash(request.headers["x-phone"].orEmpty()) !in TeenStore.read(context).phones -> text(out, 403, "Type the parent PIN.")
                 request.method == "GET" && request.path == "/api/teen" -> page(out)
+                request.method == "GET" && request.path == "/api/days" -> earlierDays(request.query["before"].orEmpty(), out)
+                request.method == "GET" && request.path == "/api/watched" -> watched(request.query["day"].orEmpty(), out)
+                request.method == "DELETE" && request.path == "/api/days" -> {
+                    TeenWatch.clearBefore(context, tvDay(LocalDateTime.now(), TeenStore.read(context).hours.wake))
+                    page(out)
+                }
                 request.method == "POST" && request.path == "/api/teen" -> {
                     val json = runCatching { JSONObject(body) }.getOrNull() ?: return text(out, 400, "That didn't work.")
                     val now = System.currentTimeMillis()
@@ -152,18 +162,40 @@ class ParentServer(private val context: Context) {
         }
     }
 
+    private fun daySummary(day: LocalDate, labels: Map<String, String>): JSONObject {
+        val apps = watchedByApp(TeenWatch.day(context, day)).entries.sortedByDescending { it.value }
+        return JSONObject().put("day", day.toString()).put("minutes", apps.sumOf { it.value } / 60_000)
+            .put("apps", JSONArray(apps.filter { it.value >= 60_000 }.map { JSONObject().put("label", labels[it.key] ?: it.key).put("minutes", it.value / 60_000) }))
+    }
+
+    // Logged days before the ones already on the page, a month or so at a time.
+    private fun earlierDays(before: String, out: OutputStream) {
+        val day = runCatching { LocalDate.parse(before) }.getOrNull() ?: return text(out, 400, "That didn't work.")
+        val labels = context.installedTvApps()
+        val older = TeenWatch.days(context).filter { it < day }
+        writeHttpResponse(out, 200, "application/json", JSONObject()
+            .put("days", JSONArray(older.take(EarlierDays).map { daySummary(it, labels) }))
+            .put("more", older.size > EarlierDays).toString().toByteArray())
+    }
+
+    // Everything on one day, in order.
+    private fun watched(wanted: String, out: OutputStream) {
+        val day = runCatching { LocalDate.parse(wanted) }.getOrNull() ?: return text(out, 400, "That didn't work.")
+        val labels = context.installedTvApps()
+        val shows = watchList(TeenWatch.day(context, day)).map {
+            JSONObject().put("at", LocalDateTime.ofInstant(Instant.ofEpochMilli(it.from), ZoneId.systemDefault()).toLocalTime().withNano(0).toString())
+                .put("app", labels[it.app] ?: it.app).put("title", it.title).put("by", it.by).put("minutes", (it.millis + 30_000) / 60_000)
+        }
+        writeHttpResponse(out, 200, "application/json", JSONObject().put("shows", JSONArray(shows)).toString().toByteArray())
+    }
+
     private fun page(out: OutputStream) {
         val state = TeenStore.read(context)
         val now = System.currentTimeMillis()
         val labels = context.installedTvApps()
         val status = TeenMode.status(context)
         val today = tvDay(LocalDateTime.now(), state.hours.wake)
-        val week = (0L..6L).map { back ->
-            val day = today.minusDays(back)
-            val apps = TeenWatch.day(context, day, state.hours.wake).entries.sortedByDescending { it.value }
-            JSONObject().put("day", day.toString()).put("minutes", apps.sumOf { it.value } / 60_000)
-                .put("apps", JSONArray(apps.filter { it.value >= 60_000 }.map { JSONObject().put("label", labels[it.key] ?: it.key).put("minutes", it.value / 60_000) }))
-        }
+        val week = (0L..6L).map { back -> daySummary(today.minusDays(back), labels) }
         val json = JSONObject()
             .put("on", state.on)
             .put("paused", state.paused)
@@ -179,6 +211,7 @@ class ParentServer(private val context: Context) {
                 JSONObject().put("package", it.key).put("label", it.value).put("allowed", it.key !in state.blocked)
             }))
             .put("week", JSONArray(week))
+            .put("earlier", TeenWatch.days(context).any { it < today.minusDays(6) })
         writeHttpResponse(out, 200, "application/json", json.toString().toByteArray())
     }
 }
@@ -213,6 +246,13 @@ private val ParentPage = """
   button.main { background:var(--ink); color:#FBF4EA; }
   .two { display:grid; grid-template-columns:1fr 1fr; gap:10px; margin-top:10px; }
   .bar { height:8px; border-radius:4px; background:var(--rust); margin-top:6px; transition:width .4s; }
+  .day { width:100%; padding:0; border:none; border-radius:0; text-align:left; font-weight:400; font-size:16px; }
+  .shows { display:grid; grid-template-rows:0fr; transition:grid-template-rows .3s; }
+  .shows.open { grid-template-rows:1fr; }
+  .shows > div { overflow:hidden; }
+  .item { display:flex; gap:12px; padding:9px 0 0; }
+  .item time { width:70px; flex:none; color:var(--soft); font-size:14px; padding-top:1px; }
+  .item div { flex:1; min-width:0; overflow-wrap:anywhere; }
   .detail { color:var(--soft); font-size:14px; }
   #toast { position:fixed; left:50%; bottom:24px; transform:translateX(-50%); background:var(--ink); color:#FBF4EA; padding:10px 18px; border-radius:20px; font-weight:600; opacity:0; transition:opacity .25s; pointer-events:none; }
   #toast.show { opacity:1; }
@@ -250,9 +290,10 @@ private val ParentPage = """
   <p>Turn off an app to lock it. New apps need your PIN.</p>
   <section id="apps"></section>
 
-  <h2>This week</h2>
-  <p>Time with each app on screen. Days run from one morning to the next.</p>
+  <h2>What was watched</h2>
+  <p>Tap a day to see what was on. Some apps don't say what's playing. Days run from one morning to the next.</p>
   <section id="week"></section>
+  <div class="two"><button id="earlier">Earlier days</button><button id="clear">Clear past days</button></div>
 
   <h2>Parent PIN</h2>
   <p>Changing it signs out every other phone.</p>
@@ -276,8 +317,8 @@ private val ParentPage = """
     ['login', 'page'].forEach(function (m) { el(m).hidden = m !== id; });
     requestAnimationFrame(function () { el(id).classList.add('show'); });
   }
-  function call(path, body) {
-    return fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Phone': phone }, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+  function call(path, body, method) {
+    return fetch(path, { method: method || (body ? 'POST' : 'GET'), headers: { 'X-Phone': phone }, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
       if (r.ok) return r.json();
       return r.text().then(function (t) { var e = new Error(t); e.status = r.status; throw e; });
     });
@@ -309,17 +350,56 @@ private val ParentPage = """
       box.onchange = function () { send({ do: 'app', package: a.package, allowed: box.checked }, a.label + (box.checked ? ' is allowed' : ' is locked')); };
       row.appendChild(make('span', '', a.label)); row.appendChild(box); el('apps').appendChild(row);
     });
-    var most = Math.max.apply(null, s.week.map(function (d) { return d.minutes; }).concat(60));
+    drawDays();
+    el('clear').hidden = !(s.earlier || s.week.slice(1).some(function (d) { return d.minutes; }));
+    el('earlier').hidden = !(older.length ? olderMore : s.earlier);
+  }
+
+  // The days, and what was on in the ones tapped open.
+  var older = [], olderMore = false, opened = {};
+  function fillShows(box, shows) {
+    box.innerHTML = '';
+    if (!shows.length) box.appendChild(make('div', 'detail', 'Nothing yet.'));
+    shows.forEach(function (w) {
+      var line = make('div', 'item'), what = make('div');
+      line.appendChild(make('time', '', clock(w.at)));
+      what.appendChild(make('div', '', w.title || w.app));
+      what.appendChild(make('div', 'detail', (w.title ? w.app + (w.by ? ' · ' + w.by : '') + ' · ' : '') + (w.minutes ? span(w.minutes) : 'under a minute')));
+      line.appendChild(what); box.appendChild(line);
+    });
+  }
+  function loadShows(day) { return call('/api/watched?day=' + day).then(function (r) { opened[day] = r.shows; }); }
+  function drawDays() {
+    var days = last.week.concat(older);
+    var most = Math.max.apply(null, days.map(function (d) { return d.minutes; }).concat(60));
     el('week').innerHTML = '';
-    s.week.forEach(function (d, i) {
-      var row = make('div', 'row'), main = make('div');
-      var name = i === 0 ? 'Today' : i === 1 ? 'Yesterday' : new Date(d.day + 'T12:00').toLocaleDateString('en-US', { weekday: 'long' });
+    days.forEach(function (d, i) {
+      var row = make('div', 'row'), whole = make('div'), main = make('button', 'day'), shows = make('div', 'shows'), inner = make('div');
+      var name = i === 0 ? 'Today' : i === 1 ? 'Yesterday' : new Date(d.day + 'T12:00').toLocaleDateString('en-US', i < 7 ? { weekday: 'long' } : { weekday: 'long', month: 'long', day: 'numeric' });
       main.appendChild(make('div', '', name + ' · ' + span(d.minutes)));
       var bar = make('div', 'bar'); bar.style.width = (100 * d.minutes / most) + '%'; main.appendChild(bar);
       if (d.apps.length) main.appendChild(make('div', 'detail', d.apps.map(function (a) { return a.label + ' ' + span(a.minutes); }).join(', ')));
-      row.appendChild(main); el('week').appendChild(row);
+      shows.appendChild(inner);
+      if (opened[d.day]) { shows.classList.add('open'); fillShows(inner, opened[d.day]); }
+      main.onclick = function () {
+        if (opened[d.day]) { delete opened[d.day]; shows.classList.remove('open'); return; }
+        loadShows(d.day).then(function () {
+          // The page refreshed meanwhile, so this row is gone.
+          if (!shows.isConnected) return drawDays();
+          fillShows(inner, opened[d.day]); void shows.offsetHeight; shows.classList.add('open');
+        }).catch(fail);
+      };
+      whole.appendChild(main); whole.appendChild(shows); row.appendChild(whole); el('week').appendChild(row);
     });
   }
+  el('earlier').onclick = function () {
+    var shown = last.week.concat(older);
+    call('/api/days?before=' + shown[shown.length - 1].day).then(function (r) { older = older.concat(r.days); olderMore = r.more; render(last); }).catch(fail);
+  };
+  el('clear').onclick = function () {
+    if (!confirm('Clear everything watched before today? This can\'t be undone.')) return;
+    call('/api/days', null, 'DELETE').then(function (s) { older = []; opened = {}; render(s); toast('Cleared'); }).catch(fail);
+  };
   function load() { return call('/api/teen').then(function (s) { render(s); show('page'); }).catch(fail); }
 
   for (var m = 0; m <= 480; m += 30) el('limit').add(new Option(m ? span(m) : 'No limit', m));
@@ -349,7 +429,10 @@ private val ParentPage = """
   }; });
   el('limit').onchange = function () { send({ do: 'limit', minutes: +el('limit').value }); };
   document.addEventListener('visibilitychange', function () { if (!document.hidden && phone) load(); });
-  setInterval(function () { if (!document.hidden && !el('page').hidden) call('/api/teen').then(render).catch(function () {}); }, 30000);
+  setInterval(function () { if (!document.hidden && !el('page').hidden) call('/api/teen').then(function (s) {
+    var today = s.week[0].day;
+    return (opened[today] ? loadShows(today) : Promise.resolve()).then(function () { render(s); });
+  }).catch(function () {}); }, 30000);
   if (phone) load(); else show('login');
 </script>
 </body>

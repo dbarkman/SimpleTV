@@ -80,6 +80,15 @@ is needed the TV shows a QR code: the parent's phone opens the page on port 8728
 with the PIN (once per phone) and answers there, so nobody can watch the PIN being typed. The TV
 waits and carries on by itself. "Use the remote instead" gives the keypad.
 
+The stick logs which app is on screen, and the title playing when the app shares it, for the
+phone page's "What was watched" and the daily limit. Titles need notification access, which
+`TitleAccess` uses only for that (its manifest entry turns every notification away):
+
+```bash
+adb shell cmd notification allow_listener com.redmesastudios.simpletv/.TitleAccess
+```
+
+
 While it's on, adb can't install either. Open installs first:
 
 ```bash
@@ -197,9 +206,12 @@ source of truth.
 - `Bedtime.kt` — the overnight hours: 10 PM to 6 AM on Sunday to Thursday nights, midnight to
   6 AM on Friday and Saturday nights. A night belongs to the evening it starts on.
 - `TeenScreens.kt` — the lock screen, the code for a parent's phone, the PIN pad and what the PIN opens. `ParentServer.kt` —
-  the phone page (answering the TV, pause, extra time, bedtimes, daily limit, apps, the week's
-  watch time, changing the PIN, on and off); it runs in the remote-button service once a PIN is set, and a phone signs in once with the PIN and is remembered
-  until the PIN changes. `TeenWatch.kt` — time on screen per app, from Android's usage log.
+  the phone page (answering the TV, pause, extra time, bedtimes, daily limit, apps, what was
+  watched each day, changing the PIN, on and off); it runs in the remote-button service once a PIN is set, and a phone signs in once with the PIN and is remembered
+  until the PIN changes. `TeenWatch.kt` — the watch log: the
+  app in front and its title every 5 seconds from `RemoteButtons` (not over the screensaver),
+  one file per TV day in `no_backup/watched`, kept until a parent clears it. It doesn't use
+  Android's usage log, which can lose days after the clock jumps.
   `TvManager.kt` — the device owner component.
 - `RemoveApp.kt` — holding OK on an app tile for 1.5 s shows "Remove <app> from
   this TV?" (Cancel selected). The prompt takes no focus: the home screen steers

@@ -65,19 +65,27 @@ class TeenModeTest {
     }
 
     @Test
-    fun timeOnScreenCountsOneAppAtATime() {
-        fun shown(at: Long, app: String) = UseEvent(at, app, UseKind.Shown)
-        val events = listOf(
-            shown(0, "a"), shown(5, "a"), shown(10, "b"), UseEvent(11, "a", UseKind.Hidden),
-            UseEvent(30, "", UseKind.ScreenOff), shown(50, "a"),
-        )
-        assertEquals(mapOf("a" to 20L, "b" to 20L), watchedByApp(events, 60))
-        // Moving from an app's start-up screen to its main one keeps counting.
-        val opening = listOf(
-            UseEvent(0, "a", UseKind.Shown, "start"), UseEvent(2, "a", UseKind.Shown, "main"),
-            UseEvent(3, "a", UseKind.Hidden, "start"), UseEvent(40, "a", UseKind.Hidden, "main"),
-        )
-        assertEquals(mapOf("a" to 40L), watchedByApp(opening, 60))
+    fun theWatchLogFollowsWhatsOn() {
+        fun log(vararg moments: Pair<Long, NowWatching>) = moments.fold(emptyList<Stretch>()) { log, (at, now) -> log.noting(now, at * 1_000) }
+        val menus = NowWatching("a")
+        val show = NowWatching("a", "Show", "Channel")
+        val day = log(0L to menus, 5L to menus, 10L to show, 15L to show, 20L to NowWatching("b"), 25L to NowWatching("b"))
+        assertEquals(listOf("a" to 5L, "a" to 10L, "b" to 10L), day.map { it.app to it.millis / 1_000 })
+        assertEquals(mapOf("a" to 15_000L, "b" to 10_000L), watchedByApp(day))
+        // Asleep in between: the same show starts a new stretch and the gap doesn't count.
+        assertEquals(listOf(5L, 5L), log(0L to show, 5L to show, 500L to show, 505L to show).map { it.millis / 1_000 })
+        // Written while the clock was wrong, then put right.
+        assertEquals(listOf(Stretch("a", "Show", "Channel", 5_000, 5_000)), log(9_000L to show, 9_005L to show, 5L to show))
+        // A clock set back a second keeps the stretch.
+        assertEquals(listOf(Stretch("a", "Show", "Channel", 0, 10_000)), log(0L to show, 10L to show, 9L to show))
+        assertEquals(day, watchedFrom(org.json.JSONArray(watchedToJson(day).toString())))
+    }
+
+    @Test
+    fun theListLeavesOutGlimpses() {
+        fun on(title: String, from: Long, to: Long) = Stretch("a", title, "", from * 1_000, to * 1_000)
+        val list = watchList(listOf(on("Show", 0, 600), on("Ad", 600, 610), on("Show", 610, 900), on("Next", 900, 1_000), on("Show", 1_200, 1_300)))
+        assertEquals(listOf(on("Show", 0, 900), on("Next", 900, 1_000), on("Show", 1_200, 1_300)), list)
     }
 
     @Test
